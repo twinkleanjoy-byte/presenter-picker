@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>발표 학생 뽑기</title>
+<style>
+  :root { --bg:#ffd43b; --ink:#17150f; --soft:#ffe486; --paper:#fffdf5; }
+  * { box-sizing:border-box; margin:0; }
+  [hidden] { display:none !important; }
+  body {
+    height:100vh; height:100dvh; display:flex; flex-direction:column; overflow:hidden;
+    background:var(--bg); color:var(--ink);
+    font-family:"Pretendard","Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif;
+    font-weight:700; word-break:keep-all;
+  }
+  button { font:inherit; color:inherit; cursor:pointer; border:0; }
+  button:disabled { opacity:.4; cursor:default; }
+  button:focus-visible, textarea:focus-visible { outline:5px solid #1c5dd8; outline-offset:3px; }
+
+  header { display:flex; flex-wrap:wrap; align-items:center; gap:1.5vh 2vw; padding:2.5vh 3vw 0; }
+  #count { font-size:clamp(22px,4.6vh,60px); margin-right:auto; }
+  .small { font-size:clamp(18px,3.2vh,40px); padding:.45em .9em; border-radius:.5em; background:var(--soft); }
+  .small:hover:not(:disabled) { background:var(--paper); }
+
+  #stage { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; padding:0 3vw; overflow:hidden; }
+  #name { white-space:nowrap; line-height:1.2; font-weight:900; text-align:center; }
+  #name.message { white-space:normal; font-size:clamp(32px,9vh,120px); font-weight:700; }
+  #name.rolling { opacity:.45; }
+  #name.landed { animation:land .8s ease-in-out; }
+  @keyframes land { 0%,100% { transform:scale(1); } 40% { transform:scale(1.2); } }
+
+  #draw {
+    align-self:center; flex:none; background:var(--ink); color:var(--bg);
+    font-size:clamp(32px,8vh,104px); font-weight:900; line-height:1.2;
+    padding:.3em 1.5em; border-radius:.4em; margin-bottom:3vh;
+  }
+  #draw:active:not(:disabled) { transform:translateY(3px); }
+
+  #done { flex:none; background:var(--paper); padding:1.8vh 3vw; display:flex; gap:2vw; font-size:clamp(18px,3.4vh,44px); line-height:1.4; }
+  #done h2 { font-size:inherit; white-space:nowrap; }
+  #doneList { list-style:none; padding:0 0 .3em; display:flex; flex-wrap:wrap; gap:0 1.2em; max-height:20vh; overflow-y:auto; font-weight:500; }
+  #doneList li:last-child { font-weight:900; }
+
+  dialog { margin:auto; width:min(900px,92vw); height:min(900px,90vh); border:0; border-radius:20px; padding:0; background:var(--paper); color:var(--ink); }
+  dialog::backdrop { background:rgba(23,21,15,.65); }
+  dialog form { height:100%; display:flex; flex-direction:column; gap:16px; padding:28px; }
+  dialog label { font-size:32px; }
+  dialog p { font-size:20px; font-weight:500; }
+  textarea { flex:1; min-height:0; resize:none; font:inherit; font-size:28px; line-height:1.5; padding:16px; border:3px solid var(--ink); border-radius:12px; background:#fff; color:inherit; }
+  .row { display:flex; flex-wrap:wrap; align-items:center; gap:12px; font-size:24px; }
+  .row span { margin-right:auto; }
+  .row button { padding:.5em 1.2em; border-radius:.5em; background:var(--soft); }
+  .row .save { background:var(--ink); color:var(--bg); }
+
+</style>
+</head>
+<body>
+<header>
+  <div id="count"></div>
+  <button class="small" id="edit">이름 목록 수정</button>
+  <button class="small" id="reset">처음으로 되돌리기</button>
+  <button class="small" id="full">전체 화면</button>
+</header>
+
+<main id="stage"><div id="name" aria-live="polite"></div></main>
+<button id="draw">뽑기</button>
+
+<section id="done">
+  <h2>발표한 학생</h2>
+  <ol id="doneList"></ol>
+</section>
+
+<dialog id="editor" aria-labelledby="editorLabel">
+  <form id="editorForm">
+    <label for="names" id="editorLabel">이름 목록</label>
+    <p>한 줄에 한 명씩 적어 주세요. 엑셀이나 한글에서 복사해 붙여 넣어도 됩니다.</p>
+    <textarea id="names" spellcheck="false" autocomplete="off"></textarea>
+    <div class="row">
+      <span id="editorCount"></span>
+      <button type="button" id="cancel">취소</button>
+      <button type="submit" class="save">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'presenter-picker';
+let names = [];   // 전체 명단
+let drawn = [];   // 뽑힌 순서
+let rolling = false;
+
+try {
+  const s = JSON.parse(localStorage.getItem(KEY));
+  if (s && Array.isArray(s.names) && Array.isArray(s.drawn)) { names = s.names; drawn = s.drawn; }
+} catch {}
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify({ names, drawn })); } catch {}
+}
+
+// a에서 b를 한 명씩 뺀 나머지 (동명이인은 각각 한 명으로 계산)
+function subtract(a, b) {
+  const rest = [...a];
+  for (const n of b) {
+    const i = rest.indexOf(n);
+    if (i >= 0) rest.splice(i, 1);
+  }
+  return rest;
+}
+
+const parse = text => text.split(/[\n,\t]+/).map(s => s.trim()).filter(Boolean);
+
+// 이름을 최대한 크게 표시 (결정될 때 1.2배로 커져도 잘리지 않을 만큼 여백을 둠)
+function showName(text) {
+  const el = $('name'), stage = $('stage');
+  el.className = '';
+  el.textContent = text;
+  el.style.fontSize = '100px';
+  const w = stage.clientWidth * 0.8, h = stage.clientHeight * 0.86;
+  el.style.fontSize = 100 * Math.min(w / el.offsetWidth, h / el.offsetHeight) + 'px';
+}
+
+function showMessage(text) {
+  const el = $('name');
+  el.className = 'message';
+  el.style.fontSize = '';
+  el.textContent = text;
+}
+
+function render() {
+  const left = subtract(names, drawn).length;
+  $('count').textContent = names.length ? `남은 학생 ${left}명 / 전체 ${names.length}명` : '발표 학생 뽑기';
+  $('doneList').replaceChildren(...drawn.map(n => {
+    const li = document.createElement('li');
+    li.textContent = n;
+    return li;
+  }));
+  $('doneList').scrollTop = $('doneList').scrollHeight;
+  $('done').hidden = !drawn.length;
+
+  $('edit').disabled = rolling;
+  $('reset').disabled = rolling || !drawn.length;
+  $('draw').disabled = rolling || (names.length > 0 && !left);
+  $('draw').textContent = !names.length ? '이름 입력하기' : left ? '뽑기' : '모두 뽑았어요';
+
+  if (rolling) return;
+  if (drawn.length) showName(drawn[drawn.length - 1]);
+  else showMessage(names.length ? '누가 발표할까요?' : '먼저 우리 반 이름을 입력해 주세요');
+}
+
+function draw() {
+  if (rolling) return;
+  if (!names.length) return openEditor();
+  const pool = subtract(names, drawn);
+  if (!pool.length) return;
+
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  const finish = () => {
+    rolling = false;
+    drawn.push(pick);
+    save();
+    render();
+    $('name').classList.add('landed');
+    $('draw').focus({ preventScroll: true });
+  };
+  // 결정된 이름에서 거꾸로 채워, 같은 이름이 연달아 나오지 않고 마지막에 그 이름에서 멈추게 함
+  const unique = [...new Set(pool)];
+  if (unique.length === 1) return finish();
+  const STEPS = 26;
+  const sequence = [pick];
+  while (sequence.length < STEPS) {
+    const others = unique.filter(n => n !== sequence[0]);
+    sequence.unshift(others[Math.floor(Math.random() * others.length)]);
+  }
+
+  rolling = true;
+  render();
+  $('name').setAttribute('aria-live', 'off');
+  let step = 0;
+  (function tick() {
+    if (step === STEPS - 1) { $('name').setAttribute('aria-live', 'polite'); return finish(); }
+    showName(sequence[step]);
+    $('name').classList.add('rolling');
+    step++;
+    setTimeout(tick, 50 + 450 * (step / STEPS) ** 3);  // 점점 느리게
+  })();
+}
+
+function updateEditorCount() { $('editorCount').textContent = `${parse($('names').value).length}명`; }
+
+function openEditor() {
+  if (rolling) return;
+  $('names').value = names.join('\n');
+  updateEditorCount();
+  $('editor').showModal();
+  $('names').focus();
+}
+
+$('draw').onclick = draw;
+$('edit').onclick = openEditor;
+$('names').oninput = updateEditorCount;
+$('cancel').onclick = () => $('editor').close();
+$('editorForm').onsubmit = e => {
+  e.preventDefault();
+  names = parse($('names').value);
+  // 명단에 남아 있는 학생의 뽑힌 기록은 유지하고, 지운 학생의 기록만 제거
+  drawn = subtract(drawn, subtract(drawn, names));
+  save();
+  $('editor').close();
+  render();
+};
+$('reset').onclick = () => {
+  if (!confirm('뽑힌 기록을 모두 지우고 처음부터 다시 시작할까요?\n이름 목록은 그대로 남습니다.')) return;
+  drawn = [];
+  save();
+  render();
+};
+$('full').onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+};
+document.addEventListener('fullscreenchange', () => {
+  $('full').textContent = document.fullscreenElement ? '전체 화면 끄기' : '전체 화면';
+});
+// 스페이스바로도 뽑기
+document.addEventListener('keydown', e => {
+  if (e.code !== 'Space' || e.repeat || $('editor').open || e.target.closest('button')) return;
+  e.preventDefault();
+  draw();
+});
+addEventListener('resize', render);
+render();
+</script>
+</body>
+</html>
