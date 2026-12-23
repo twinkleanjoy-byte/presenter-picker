@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>발표 학생 뽑기</title>
 <style>
-  :root { --bg:#ffd43b; --ink:#17150f; --soft:#ffe486; --paper:#fffdf5; }
+  :root { --bg:#ffe680; --ink:#17150f; --soft:#fff2bd; --paper:#fffdf5; }
   * { box-sizing:border-box; margin:0; }
   [hidden] { display:none !important; }
   body {
@@ -29,6 +29,8 @@
   #name.rolling { opacity:.45; }
   #name.landed { animation:land .8s ease-in-out; }
   @keyframes land { 0%,100% { transform:scale(1); } 40% { transform:scale(1.2); } }
+
+  #remain { flex:none; text-align:center; font-size:clamp(28px,7vh,92px); line-height:1.2; margin-bottom:2.5vh; }
 
   #draw {
     align-self:center; flex:none; background:var(--ink); color:var(--bg);
@@ -64,6 +66,7 @@
 </header>
 
 <main id="stage"><div id="name" aria-live="polite"></div></main>
+<div id="remain"></div>
 <button id="draw">뽑기</button>
 
 <section id="done">
@@ -132,6 +135,8 @@ function showMessage(text) {
 function render() {
   const left = subtract(names, drawn).length;
   $('count').textContent = names.length ? `남은 학생 ${left}명 / 전체 ${names.length}명` : '발표 학생 뽑기';
+  $('remain').textContent = `남은 학생 ${left}명`;
+  $('remain').style.visibility = rolling || !drawn.length ? 'hidden' : '';  // 자리는 유지해 이름 크기가 흔들리지 않게 함
   $('doneList').replaceChildren(...drawn.map(n => {
     const li = document.createElement('li');
     li.textContent = n;
